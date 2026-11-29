@@ -137,7 +137,7 @@ export default function App() {
   const [editingSpeaker, setEditingSpeaker] = useState<0 | 1 | null>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
-  const [error, setError] = useState<{ message: string; needsKey: boolean } | null>(null);
+  const [error, setError] = useState<{ message: string; needsKey: boolean; detail?: string } | null>(null);
 
   const [recordings, setRecordings] = useState<SavedAudioItem[]>([]);
   const [isLibraryLoading, setIsLibraryLoading] = useState(true);
@@ -256,7 +256,7 @@ export default function App() {
         setPreview(null);
         if (err instanceof TtsError) {
           notify('error', err.message);
-          if (err.kind === 'key') setShowSettings(true);
+          if (err.detail) setError({ message: err.message, needsKey: err.kind === 'key', detail: err.detail });
         } else {
           notify('info', 'Touche à nouveau pour lancer l’extrait.');
         }
@@ -353,7 +353,7 @@ export default function App() {
       setShowPlayer(true);
     } catch (err) {
       const ttsError = err instanceof TtsError ? err : new TtsError('other', 'La voix n’a pas pu être générée. Réessaie dans un instant.');
-      setError({ message: ttsError.message, needsKey: ttsError.kind === 'key' });
+      setError({ message: ttsError.message, needsKey: ttsError.kind === 'key', detail: ttsError.detail });
       const el = audioRef.current;
       if (el?.dataset.priming) {
         delete el.dataset.priming;
@@ -588,7 +588,9 @@ export default function App() {
   }, [activeTrack, skip]);
 
   const saveKey = useCallback(
-    (key: string) => {
+    (rawKey: string) => {
+      // un copier-coller embarque parfois des espaces, retours à la ligne ou guillemets
+      const key = rawKey.replace(/[\s"'«»“”]/g, '');
       setApiKey(key);
       setApiKeyState(key);
       setError(null);

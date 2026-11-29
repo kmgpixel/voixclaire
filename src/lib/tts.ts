@@ -7,28 +7,57 @@ const VOICE_NAMES = new Set(VOICES.map((v) => v.name));
 
 export class TtsError extends Error {
   kind: 'key' | 'quota' | 'input' | 'network' | 'other';
-  constructor(kind: TtsError['kind'], message: string) {
+  /** Message d'origine renvoyé par Google, pour comprendre un refus. */
+  detail?: string;
+  constructor(kind: TtsError['kind'], message: string, detail?: string) {
     super(message);
     this.kind = kind;
+    this.detail = detail;
   }
+}
+
+function readGoogleError(err: unknown): { status: number; text: string } {
+  const raw = err instanceof Error ? err.message : String(err);
+  let status = typeof (err as { status?: unknown })?.status === 'number' ? (err as { status: number }).status : 0;
+  let text = raw;
+  const start = raw.indexOf('{');
+  if (start >= 0) {
+    try {
+      const parsed = JSON.parse(raw.slice(start)) as { error?: { code?: number; message?: string; status?: string } };
+      if (parsed.error) {
+        status = status || parsed.error.code || 0;
+        text = [parsed.error.status, parsed.error.message].filter(Boolean).join(' : ');
+      }
+    } catch {
+      // message non structuré : on garde le texte brut
+    }
+  }
+  return { status, text: text.replace(/\s+/g, ' ').trim().slice(0, 260) };
 }
 
 function toTtsError(err: unknown): TtsError {
   if (err instanceof TtsError) return err;
-  const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
-  if (raw.includes('api key') || raw.includes('api_key') || raw.includes('403') || raw.includes('401') || raw.includes('permission_denied') || raw.includes('unauthenticated')) {
-    return new TtsError('key', 'Ta clé Gemini a été refusée. Vérifie-la dans les réglages.');
-  }
-  if (raw.includes('429') || raw.includes('resource_exhausted') || raw.includes('quota')) {
-    return new TtsError('quota', 'Limite atteinte pour le moment. Réessaie dans une minute.');
-  }
-  if (raw.includes('400') || raw.includes('invalid_argument')) {
-    return new TtsError('input', 'Ce texte ou ces réglages n’ont pas été acceptés. Essaie de le reformuler.');
-  }
-  if (raw.includes('failed to fetch') || raw.includes('network') || raw.includes('load failed')) {
+  const { status, text } = readGoogleError(err);
+  const lower = text.toLowerCase();
+  if (lower.includes('failed to fetch') || lower.includes('load failed') || lower.includes('networkerror')) {
     return new TtsError('network', 'Pas de connexion. Ta bibliothèque reste disponible hors ligne.');
   }
-  return new TtsError('other', 'La voix n’a pas pu être générée. Réessaie dans un instant.');
+  if (status === 401 || lower.includes('api key not valid') || lower.includes('api_key_invalid') || lower.includes('api key expired')) {
+    return new TtsError('key', 'Google ne reconnaît pas cette clé. Recopie-la en entier depuis AI Studio.', text);
+  }
+  if (status === 403 || lower.includes('permission_denied')) {
+    return new TtsError('key', 'Google refuse cette clé pour la synthèse vocale.', text);
+  }
+  if (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
+    return new TtsError('quota', 'Quota atteint, ou la synthèse vocale n’est pas incluse dans ton offre Gemini.', text);
+  }
+  if (status === 404 || lower.includes('not_found')) {
+    return new TtsError('other', 'Le modèle vocal n’est pas accessible avec cette clé.', text);
+  }
+  if (status === 400 || lower.includes('invalid_argument')) {
+    return new TtsError('input', 'Ce texte ou ces réglages n’ont pas été acceptés.', text);
+  }
+  return new TtsError('other', 'La voix n’a pas pu être générée. Réessaie dans un instant.', text);
 }
 
 function base64ToBytes(b64: string): Uint8Array {

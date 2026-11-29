@@ -49,7 +49,7 @@ interface CreateViewProps {
   isGenerating: boolean;
   isOffline: boolean;
   hasKey: boolean;
-  error: { message: string; needsKey: boolean } | null;
+  error: { message: string; needsKey: boolean; detail?: string } | null;
   preview: PreviewState | null;
   onPreviewVoice: (voiceName: string) => void;
   onGenerate: () => void;
@@ -481,7 +481,10 @@ export function CreateView(props: CreateViewProps) {
       <div className="sticky bottom-0 flex flex-col gap-3 bg-ground px-5 pb-3 pt-4">
         {error && (
           <div role="alert" className="flex items-center justify-between gap-3 rounded-2xl bg-surface px-4 py-3 text-[14px]">
-            <span className="text-danger">{error.message}</span>
+            <span className="flex min-w-0 flex-col gap-1">
+              <span className="text-danger">{error.message}</span>
+              {error.detail && <span className="break-words text-[12px] leading-snug text-muted">Réponse de Google : {error.detail}</span>}
+            </span>
             {error.needsKey && (
               <button type="button" onClick={props.onOpenKey} className="h-11 shrink-0 px-2 text-[13px] font-semibold">
                 Corriger
