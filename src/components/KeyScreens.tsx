@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { KeyRound, Smartphone, Trash2 } from 'lucide-react';
+import { cleanKey, keyFingerprint } from '../lib/settings';
+import { checkKey, TtsError } from '../lib/tts';
 import { voiceBars } from '../lib/voiceLook';
 import { Bars } from './Cover';
 import { Sheet, SheetAction } from './Sheet';
@@ -39,6 +41,41 @@ function KeyField({ value, onChange, onNotify }: { value: string; onChange: (v: 
   );
 }
 
+/** Vérifie la clé auprès de Google avant de l'enregistrer. */
+function useKeyCheck(onValid: (key: string) => void) {
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState<{ message: string; detail?: string; key: string } | null>(null);
+  const submit = async (raw: string) => {
+    const key = cleanKey(raw);
+    setChecking(true);
+    setProblem(null);
+    try {
+      await checkKey(key);
+      onValid(key);
+    } catch (err) {
+      if (err instanceof TtsError && err.kind === 'network') onValid(key);
+      else if (err instanceof TtsError) setProblem({ message: err.message, detail: err.detail, key });
+      else onValid(key);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return { checking, problem, submit };
+}
+
+function KeyProblem({ problem }: { problem: { message: string; detail?: string; key: string } }) {
+  return (
+    <div role="alert" className="flex flex-col gap-1 rounded-2xl bg-raised px-4 py-3 text-[13px] leading-snug">
+      <span className="font-semibold text-danger">{problem.message}</span>
+      <span className="text-soft">Clé reçue : {keyFingerprint(problem.key)}</span>
+      <span className="text-muted">
+        Dans AI Studio, ouvre la clé et utilise le bouton de copie : la liste n’en montre qu’un extrait.
+      </span>
+      {problem.detail && <span className="break-words text-muted">Réponse de Google : {problem.detail}</span>}
+    </div>
+  );
+}
+
 interface WelcomeProps {
   onSave: (key: string) => void;
   onSkip: () => void;
@@ -54,7 +91,8 @@ const TILES = [
 /** Première ouverture : on relie l'app à la clé Gemini de la personne. */
 export function Welcome({ onSave, onSkip, onNotify }: WelcomeProps) {
   const [value, setValue] = useState('');
-  const ready = value.trim().length >= 20;
+  const { checking, problem, submit } = useKeyCheck(onSave);
+  const ready = value.trim().length >= 20 && !checking;
   return (
     <div className="fixed inset-0 z-30 flex justify-center bg-ground">
       <div className="no-scrollbar pt-safe pb-safe flex w-full max-w-[480px] flex-col overflow-y-auto px-6">
@@ -104,14 +142,19 @@ export function Welcome({ onSave, onSkip, onNotify }: WelcomeProps) {
         <div className="mt-5">
           <KeyField value={value} onChange={setValue} onNotify={onNotify} />
         </div>
+        {problem && (
+          <div className="mt-3">
+            <KeyProblem problem={problem} />
+          </div>
+        )}
         <div className="mt-auto flex flex-col items-center gap-1 pb-2 pt-6">
           <button
             type="button"
             disabled={!ready}
-            onClick={() => onSave(value.trim())}
+            onClick={() => void submit(value)}
             className={`font-display h-[58px] w-full rounded-full text-[17px] font-bold ${ready ? 'bg-accent text-ground' : 'bg-raised text-muted'}`}
           >
-            Commencer
+            {checking ? 'Vérification…' : 'Commencer'}
           </button>
           <button type="button" onClick={onSkip} className="h-11 px-4 text-[14px] font-semibold text-muted">
             Plus tard, visiter d’abord
@@ -124,19 +167,25 @@ export function Welcome({ onSave, onSkip, onNotify }: WelcomeProps) {
 
 interface SettingsSheetProps {
   hasKey: boolean;
+  currentKey: string;
   onSaveKey: (key: string) => void;
   onRemoveKey: () => void;
   onClose: () => void;
   onNotify: (message: string) => void;
 }
 
-export function SettingsSheet({ hasKey, onSaveKey, onRemoveKey, onClose, onNotify }: SettingsSheetProps) {
+export function SettingsSheet({ hasKey, currentKey, onSaveKey, onRemoveKey, onClose, onNotify }: SettingsSheetProps) {
   const [editing, setEditing] = useState(!hasKey);
   const [value, setValue] = useState('');
   const standalone =
     window.matchMedia('(display-mode: standalone)').matches ||
     (navigator as unknown as { standalone?: boolean }).standalone === true;
-  const ready = value.trim().length >= 20;
+  const { checking, problem, submit } = useKeyCheck((key) => {
+    onSaveKey(key);
+    setEditing(false);
+    setValue('');
+  });
+  const ready = value.trim().length >= 20 && !checking;
 
   return (
     <Sheet title="Réglages" onClose={onClose}>
@@ -144,6 +193,7 @@ export function SettingsSheet({ hasKey, onSaveKey, onRemoveKey, onClose, onNotif
       {editing ? (
         <div className="flex flex-col gap-3 py-2">
           <KeyField value={value} onChange={setValue} onNotify={onNotify} />
+          {problem && <KeyProblem problem={problem} />}
           <p className="text-[13px] leading-snug text-muted">
             À créer sur{' '}
             <a href={KEY_URL} target="_blank" rel="noreferrer" className="font-semibold text-accent underline underline-offset-2">
@@ -154,14 +204,10 @@ export function SettingsSheet({ hasKey, onSaveKey, onRemoveKey, onClose, onNotif
           <button
             type="button"
             disabled={!ready}
-            onClick={() => {
-              onSaveKey(value.trim());
-              setEditing(false);
-              setValue('');
-            }}
+            onClick={() => void submit(value)}
             className={`h-12 rounded-full text-[15px] font-bold ${ready ? 'bg-accent text-ground' : 'bg-raised text-muted'}`}
           >
-            Enregistrer la clé
+            {checking ? 'Vérification…' : 'Enregistrer la clé'}
           </button>
         </div>
       ) : (
@@ -169,7 +215,7 @@ export function SettingsSheet({ hasKey, onSaveKey, onRemoveKey, onClose, onNotif
           <SheetAction
             icon={<KeyRound className="h-[18px] w-[18px]" aria-hidden="true" />}
             label="Changer de clé"
-            hint="Une clé est enregistrée sur cet appareil"
+            hint={`Clé actuelle : ${keyFingerprint(currentKey)}`}
             onClick={() => setEditing(true)}
           />
           <SheetAction

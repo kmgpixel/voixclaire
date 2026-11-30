@@ -166,3 +166,18 @@ export function generatePreview(apiKey: string, voiceName: string): Promise<Blob
   const line = voice?.sampleLine ?? `Bonjour, je suis la voix ${voiceName}.`;
   return generateSolo(apiKey, line, voiceName, 'Naturel, clair et chaleureux en français');
 }
+
+/** Demande à Google si la clé est reconnue, sans rien générer. */
+export async function checkKey(apiKey: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', {
+      headers: { 'x-goog-api-key': apiKey },
+    });
+  } catch {
+    throw new TtsError('network', 'Pas de connexion pour vérifier la clé.');
+  }
+  if (response.ok) return;
+  const body = await response.text().catch(() => '');
+  throw toTtsError(Object.assign(new Error(body || `HTTP ${response.status}`), { status: response.status }));
+}

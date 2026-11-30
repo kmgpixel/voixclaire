@@ -17,7 +17,7 @@ import {
   saveRecording,
   updateRecordingTitle,
 } from './lib/offlineDb';
-import { getApiKey, setApiKey } from './lib/settings';
+import { cleanKey, getApiKey, setApiKey } from './lib/settings';
 import { shareOrDownload } from './lib/share';
 import { generateDialogue, generatePreview, generateSolo, TtsError } from './lib/tts';
 import type {
@@ -589,8 +589,7 @@ export default function App() {
 
   const saveKey = useCallback(
     (rawKey: string) => {
-      // un copier-coller embarque parfois des espaces, retours à la ligne ou guillemets
-      const key = rawKey.replace(/[\s"'«»“”]/g, '');
+      const key = cleanKey(rawKey);
       setApiKey(key);
       setApiKeyState(key);
       setError(null);
@@ -772,6 +771,7 @@ export default function App() {
       {showSettings && (
         <SettingsSheet
           hasKey={Boolean(apiKey)}
+          currentKey={apiKey}
           onSaveKey={saveKey}
           onRemoveKey={() => {
             setApiKey('');
