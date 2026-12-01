@@ -290,7 +290,7 @@ export default function App() {
     [rateIndex],
   );
 
-  const handleGenerate = useCallback(async () => {
+  const handleGenerate = useCallback(async (override?: { text: string; title: string }) => {
     setError(null);
     stopPreview();
     if (!navigator.onLine) {
@@ -307,7 +307,7 @@ export default function App() {
       let styleSummary: string;
 
       if (mode === 'solo') {
-        const text = soloText.trim();
+        const text = (override?.text ?? soloText).trim();
         const style = soloStyle.trim();
         blob = await generateSolo(apiKey, text, soloVoice, style);
         scriptPayload = { mode: 'solo', text, voiceName: soloVoice, style };
@@ -335,7 +335,7 @@ export default function App() {
         id: `track-${Date.now()}`,
         savedId: null,
         title:
-          title.trim() ||
+          (override?.title ?? title).trim() ||
           (mode === 'solo' ? `Lecture de ${soloVoice}` : `${speakers[0].name} et ${speakers[1].name}`),
         mode,
         textPreview,
@@ -630,7 +630,8 @@ export default function App() {
             error={error}
             preview={preview}
             onPreviewVoice={(v) => void handlePreviewVoice(v)}
-            onGenerate={() => void handleGenerate()}
+            onGenerate={(override) => void handleGenerate(override)}
+            onPrimeAudio={() => primeAudio(audioRef.current)}
             onOpenVoices={() => goTo('voices')}
             onOpenSettings={() => setShowSettings(true)}
             onOpenKey={() => setShowSettings(true)}

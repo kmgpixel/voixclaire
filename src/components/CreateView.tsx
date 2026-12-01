@@ -1,7 +1,8 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  ClipboardPaste,
   Eraser,
   FileUp,
   Pause,
@@ -52,11 +53,20 @@ interface CreateViewProps {
   error: { message: string; needsKey: boolean; detail?: string } | null;
   preview: PreviewState | null;
   onPreviewVoice: (voiceName: string) => void;
-  onGenerate: () => void;
+  onGenerate: (override?: { text: string; title: string }) => void;
+  onPrimeAudio: () => void;
   onOpenVoices: () => void;
   onOpenSettings: () => void;
   onOpenKey: () => void;
   onNotify: (kind: 'info' | 'error', message: string) => void;
+}
+
+/** Titre tiré des premiers mots du texte. */
+function titleFrom(text: string): string {
+  const firstLine = text.split(/\n|(?<=[.!?…])\s/)[0].trim();
+  if (firstLine.length <= 44) return firstLine.replace(/[.…]+$/, '');
+  const cut = firstLine.slice(0, 44);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : 44)}…`;
 }
 
 function formatEstimate(seconds: number): string {
@@ -82,7 +92,15 @@ export function CreateView(props: CreateViewProps) {
   const [showExamples, setShowExamples] = useState(false);
   const [customStyle, setCustomStyle] = useState(false);
   const [focusedTurn, setFocusedTurn] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ title: string; text: string } | null>(null);
+  const soloRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), 12000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
   const turnRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   const activeText = mode === 'solo' ? soloText : turns.map((t) => t.text).join(' ');
@@ -97,17 +115,43 @@ export function CreateView(props: CreateViewProps) {
   const showCustom = customStyle || (!presetMatch && soloStyle.trim().length > 0);
   const previewHere = preview?.voice === selectedVoice.name ? preview.status : null;
 
-  const handlePaste = async () => {
+  /** Remplace tout le texte par le presse-papiers, en un toucher, et peut lancer l'écoute. */
+  const replaceFromClipboard = async (listen: boolean) => {
+    const canListen = listen && hasKey && !isOffline && !isGenerating;
+    if (canListen) props.onPrimeAudio();
+    let pasted = '';
     try {
-      const pasted = (await navigator.clipboard.readText()).trim();
-      if (!pasted) {
-        props.onNotify('info', 'Le presse-papiers est vide.');
-        return;
-      }
-      props.onChangeSoloText((soloText ? `${soloText.trimEnd()}\n\n${pasted}` : pasted).slice(0, MAX_CHARS));
+      pasted = (await navigator.clipboard.readText()).trim();
     } catch {
-      props.onNotify('info', 'Appuie longuement dans le texte puis choisis « Coller ».');
+      props.onNotify('info', 'Autorise le collage, ou appuie longuement dans le texte puis « Coller ».');
+      return;
     }
+    if (!pasted) {
+      props.onNotify('info', 'Rien à coller : copie d’abord un texte.');
+      return;
+    }
+    const text = pasted.slice(0, MAX_CHARS);
+    const nextTitle = titleFrom(text);
+    if (soloText.trim()) setUndo({ title: props.title, text: soloText });
+    props.onChangeTitle(nextTitle);
+    props.onChangeSoloText(text);
+    if (pasted.length > MAX_CHARS) props.onNotify('info', 'Texte coupé à 5 000 caractères.');
+    if (canListen) props.onGenerate({ text, title: nextTitle });
+    else if (listen && !hasKey) props.onOpenKey();
+  };
+
+  const eraseSolo = () => {
+    if (soloText.trim()) setUndo({ title: props.title, text: soloText });
+    props.onChangeTitle('');
+    props.onChangeSoloText('');
+    requestAnimationFrame(() => soloRef.current?.focus());
+  };
+
+  const restoreUndo = () => {
+    if (!undo) return;
+    props.onChangeTitle(undo.title);
+    props.onChangeSoloText(undo.text);
+    setUndo(null);
   };
 
   const handleImport = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -184,7 +228,7 @@ export function CreateView(props: CreateViewProps) {
     cta = {
       label: mode === 'solo' ? `Écouter avec ${selectedVoice.name}` : 'Écouter le dialogue',
       disabled: charCount === 0 || overLimit,
-      action: props.onGenerate,
+      action: () => props.onGenerate(),
     };
   }
 
@@ -225,6 +269,28 @@ export function CreateView(props: CreateViewProps) {
           ))}
         </div>
 
+        {mode === 'solo' && (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void replaceFromClipboard(false)}
+              className="flex h-12 items-center justify-center gap-2 rounded-full border border-line bg-surface text-[14px] font-semibold"
+            >
+              <ClipboardPaste className="h-[18px] w-[18px]" aria-hidden="true" />
+              Coller un texte
+            </button>
+            <button
+              type="button"
+              onClick={() => void replaceFromClipboard(true)}
+              disabled={isGenerating || isOffline}
+              className="flex h-12 items-center justify-center gap-2 rounded-full bg-ink text-[14px] font-bold text-ground disabled:opacity-40"
+            >
+              <Bars values={[0.5, 1, 0.7]} height={14} barWidth={3} />
+              Coller et écouter
+            </button>
+          </div>
+        )}
+
         <section aria-label="Texte" className="flex flex-col gap-2.5 rounded-[22px] bg-surface px-[18px] pb-2 pt-[18px]">
           <label htmlFor="draft-title" className="sr-only">
             Titre
@@ -248,6 +314,9 @@ export function CreateView(props: CreateViewProps) {
                 value={soloText}
                 onChange={(e) => props.onChangeSoloText(e.target.value)}
                 minHeight={150}
+                inputRef={(el) => {
+                  soloRef.current = el;
+                }}
                 placeholder="Écris ou colle ton texte ici. La ponctuation guide les pauses."
                 className="w-full resize-none bg-transparent text-[16px] leading-[1.55] text-soft"
               />
@@ -374,9 +443,14 @@ export function CreateView(props: CreateViewProps) {
                     : `${filledTurns} réplique${filledTurns > 1 ? 's' : ''} · environ ${formatEstimate(estimate)}`}
             </span>
             <span className="flex shrink-0">
-              {mode === 'solo' && (
-                <button type="button" onClick={() => void handlePaste()} className="h-11 px-2 text-[13px] font-semibold text-ink">
-                  Coller
+              {mode === 'solo' && undo && (
+                <button type="button" onClick={restoreUndo} className="h-11 px-2 text-[13px] font-semibold text-accent">
+                  Annuler
+                </button>
+              )}
+              {mode === 'solo' && !undo && soloText.length > 0 && (
+                <button type="button" onClick={eraseSolo} className="h-11 px-2 text-[13px] font-semibold text-ink">
+                  Effacer
                 </button>
               )}
               <button type="button" onClick={() => setShowExamples(true)} className="h-11 px-2 text-[13px] font-semibold text-ink">
